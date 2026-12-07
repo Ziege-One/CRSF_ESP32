@@ -130,15 +130,18 @@ void CRSF::updateChannels() {
 }
 
 void CRSF::updateLink_Statistics() {
+    // Payload ab crfs_buffer[3] (10 Byte): RSSI Ant.1, RSSI Ant.2, LQ, SNR, Antenne,
+    // RF-Mode, TX-Power, Downlink RSSI, Downlink LQ, Downlink SNR
     linkStats.uplinkRSSI     = crfs_buffer[3];
-    linkStats.uplinkLQ       = crfs_buffer[4];
-    linkStats.uplinkSNR      = (int8_t)crfs_buffer[5];
-    linkStats.activeAntenna  = crfs_buffer[6];
-    linkStats.rfMode         = crfs_buffer[7];
-    linkStats.txPower        = crfs_buffer[8];
-    linkStats.downlinkRSSI   = crfs_buffer[9];
-    linkStats.downlinkLQ     = crfs_buffer[10];
-    linkStats.downlinkSNR    = (int8_t)crfs_buffer[11];
+    linkStats.uplinkRSSI2    = crfs_buffer[4];
+    linkStats.uplinkLQ       = crfs_buffer[5];
+    linkStats.uplinkSNR      = (int8_t)crfs_buffer[6];
+    linkStats.activeAntenna  = crfs_buffer[7];
+    linkStats.rfMode         = crfs_buffer[8];
+    linkStats.txPower        = crfs_buffer[9];
+    linkStats.downlinkRSSI   = crfs_buffer[10];
+    linkStats.downlinkLQ     = crfs_buffer[11];
+    linkStats.downlinkSNR    = (int8_t)crfs_buffer[12];
     linkStats.lastUpdate     = millis();
 
 /*
@@ -208,6 +211,7 @@ void CRSF::set_crsf_channel(uint8_t ch, uint16_t value) {
 
 void CRSF::init_crsf(HardwareSerial *serialPort, uint8_t rxPin = 16, uint8_t txPin = 17) {
   serial_data = &Serial1;
+  serial_data->setRxBufferSize(1024);   // Puffer für Antworten, während loop() kurz blockiert (z. B. OLED)
   serial_data->begin(BAUD_RATE, SERIAL_8N1, rxPin, txPin);
 #if DEBUG_CRSF
   Serial.println("Initializing CRSF...");
@@ -321,14 +325,17 @@ void CRSF::send_packets(byte* buffer, size_t length, uint8_t debug) {
 
 // Read CRSF packets from serial port
 void CRSF::read_packets(uint8_t debug) {
-    uint8_t data, length, byte_index = 0;
+    // rx_index / rx_length sind Member: ein Frame darf über mehrere Aufrufe verteilt ankommen
+    uint8_t data;
+    uint8_t& byte_index = rx_index;
+    uint8_t& length = rx_length;
 
     while (serial_data->available() > 0) {
         data = serial_data->read();
 
         if ((data != CRSF_SYNC_byte && data != CRSF_ADDRESS_RADIO_TRANSMITTER) && byte_index == 0) {
-            continue; 
-        } 
+            continue;
+        }
 
         if ((data == CRSF_SYNC_byte || data == CRSF_ADDRESS_RADIO_TRANSMITTER) && byte_index == 0) {
             crfs_buffer[byte_index++] = data;
@@ -336,6 +343,11 @@ void CRSF::read_packets(uint8_t debug) {
         }
 
         if (byte_index == 1) {
+            // Gültige Länge: Typ + CRC mindestens (2), Frame passt in den Puffer (max. 64 Byte gesamt)
+            if (data < 2 || data > CRSF_PACKET_SIZE - 2) {
+                byte_index = 0;
+                continue;
+            }
             length = data;
             crfs_buffer[byte_index++] = data;
             continue;
@@ -344,9 +356,9 @@ void CRSF::read_packets(uint8_t debug) {
         if (byte_index == length + 1) {
             crfs_buffer[byte_index++] = data;
             if (data == crc8(&crfs_buffer[2], length - 1)) {
-                crfs_buffer[byte_index++] = data;
                 packetReceived = true;
                 crsfDataReceive();
+                if (frameCallback) frameCallback(crfs_buffer, length + 2);  // komplettes Frame weitergeben
                 if (debug) {
                     Serial.print("RX-Buffer: ");
                     for (size_t i = 0; i < length; i++) {

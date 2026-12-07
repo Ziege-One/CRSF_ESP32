@@ -10,11 +10,16 @@
 #define BAUD_RATE 420000
 #define CHANNEL_MASK 0x07FF
 
+// Wird für jedes empfangene Frame mit gültiger CRC aufgerufen.
+// frame[0] = Adresse/Sync, frame[1] = Länge, frame[2] = Typ, ... , frame[size-1] = CRC
+typedef void (*CrsfFrameCallback)(const uint8_t* frame, uint8_t size);
+
 class CRSF
 {
 public:
 
     CRSF();
+    void setFrameCallback(CrsfFrameCallback cb) { frameCallback = cb; }
     void init_crsf(HardwareSerial *serialPort, uint8_t rxPin, uint8_t txPin);
     void read_packets(uint8_t debug);
     bool consumePacketReceived() { bool received = packetReceived; packetReceived = false; return received;}
@@ -81,6 +86,10 @@ private:
     bool deviceWriteReplyPending;
     bool deviceCommandReplyPending;
     bool packetReceived = false;
+
+    uint8_t rx_index = 0;                       // Empfangsposition im aktuellen Frame
+    uint8_t rx_length = 0;                      // Längenbyte des aktuellen Frames
+    CrsfFrameCallback frameCallback = nullptr;
 
     uint8_t crfs_buffer[CRSF_PACKET_SIZE];
     uint16_t channels[CRSF_MAX_CHANNELS];
